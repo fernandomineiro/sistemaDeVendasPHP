@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Product;
+use App\Models\Client;
 use Illuminate\Http\Request;
 
 class ProductController extends Controller
@@ -13,10 +14,12 @@ class ProductController extends Controller
         return view('products.index', compact('products'));
     }
 
-    public function create()
-    {
-        return view('products.create');
-    }
+public function create()
+{
+    $clients = Client::all();
+    $products = Product::all(); // Certifique-se de que esta linha existe!
+    return view('products.create', compact('clients', 'products'));
+}
 
     public function store(Request $request)
     {
@@ -69,14 +72,15 @@ class ProductController extends Controller
         return redirect()->route('products.index')
                          ->with('status', 'Produto excluído com sucesso!');
     }
-public function search(Request $request)
-{
-    $query = $request->input('query');
-    $products = Product::where('name', 'like', "%{$query}%")
-                       ->orWhere('description', 'like', "%{$query}%")
-                       ->limit(10)
-                       ->get();
+  public function search(Request $request)
+    {
+        $query = $request->input('query');
+        $products = Product::where('name', 'like', "%{$query}%")
+                           ->orWhere('description', 'like', "%{$query}%")
+                           ->limit(10)
+                           ->get();
 
-    return response()->json($products);
-}
+        return response()->json($products);
+    }
+
 }

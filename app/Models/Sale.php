@@ -9,7 +9,12 @@ class Sale extends Model
 {
     use HasFactory;
 
-    protected $fillable = ['user_id', 'client_id', 'payment_method', 'total_amount'];
+    protected $fillable = [
+        'user_id',
+        'client_id',
+        'total_amount',
+        'payment_method',
+    ];
 
     public function user()
     {
@@ -20,14 +25,9 @@ class Sale extends Model
     {
         return $this->belongsTo(Client::class);
     }
-
-    public function items()
+    
+    public function saleItems()
     {
         return $this->hasMany(SaleItem::class);
-    }
-
-    public function installments()
-    {
-        return $this->hasMany(Installment::class);
     }
 }

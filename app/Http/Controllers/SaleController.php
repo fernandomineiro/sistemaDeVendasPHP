@@ -2,239 +2,115 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Http\Request;
 use App\Models\Sale;
-use App\Models\SaleItem;
-use Illuminate\Support\Facades\Auth;
 use App\Models\Client;
 use App\Models\Product;
-use App\Models\Installment;
-use Illuminate\Support\Facades\DB;
+use App\Models\User;
+use Illuminate\Http\Request;
 use Barryvdh\DomPDF\Facade\Pdf;
 
 class SaleController extends Controller
 {
-    /**
-     * Display a listing of the resource.
-     */
-
- public function index(Request $request)
+    public function __construct()
     {
-
-        $clients = Client::orderBy('name')->get();
-
-        $query = Sale::with(['client', 'user'])
-                    ->where('user_id', Auth::id())
-                    ->latest();
-
-
-        if ($request->filled('client_id')) {
-            $query->where('client_id', $request->client_id);
-        }
-
-        if ($request->filled('start_date')) {
-            $query->whereDate('created_at', '>=', $request->start_date);
-        }
-
-        if ($request->filled('end_date')) {
-            $query->whereDate('created_at', '<=', $request->end_date);
-        }
-
-        $sales = $query->get();
-
-        return view('sales.index', compact('sales', 'clients'));
+        $this->middleware('auth');
     }
 
-    /**
-     * Show the form for creating a new resource.
-     */
-public function create()
-{
-    $clients = Client::orderBy('name')->get();
-    $products = Product::orderBy('name')->get();
+    public function index()
+    {
+        $sales = Sale::with('client')->paginate(10);
+        return view('sales.index', compact('sales'));
+    }
 
-    return view('sales.create', compact('clients', 'products'));
+public function create(Request $request)
+{
+    $clients = Client::all();
+    $products = Product::all();
+    
+    // Acessa os itens de venda na sessão, inicializando com um array vazio se não existir
+    $saleItems = $request->session()->get('sale_items', []);
+
+    return view('sales.create', compact('clients', 'products', 'saleItems'));
 }
 
-    /**
-     * Store a newly created resource in storage.
-     */
-public function store(Request $request)
-{
+    public function store(Request $request)
+    {
+        $saleItems = $request->session()->get('sale_items', []);
 
-    $request->validate([
-        'client_id' => 'nullable|exists:clients,id',
-        'payment_method' => 'required|string',
-        'total_amount' => 'required|numeric|min:0',
-        'items' => 'required|array',
-        'items.*.product_id' => 'required|exists:products,id',
-        'items.*.quantity' => 'required|integer|min:1',
-        'items.*.price' => 'required|numeric|min:0',
-    ]);
+        if (empty($saleItems)) {
+            return redirect()->back()->with('error', 'A venda não pode ser salva sem itens.');
+        }
 
-    DB::beginTransaction();
-
-    try {
+        $request->validate([
+            'total_amount' => 'required|numeric',
+            'payment_method' => 'required|string',
+            'client_id' => 'nullable|exists:clients,id',
+        ]);
 
         $sale = Sale::create([
-            'user_id' => Auth::id(), 
-            'client_id' => $request->client_id,
-            'payment_method' => $request->payment_method,
-            'total_amount' => $request->total_amount,
+            'user_id' => auth()->id(),
+            'client_id' => $request->input('client_id'),
+            'total_amount' => $request->input('total_amount'),
+            'payment_method' => $request->input('payment_method'),
         ]);
 
-        // 4. Salvar os Itens da Venda
-        foreach ($request->items as $itemData) {
-            SaleItem::create([
-                'sale_id' => $sale->id,
-                'product_id' => $itemData['product_id'],
-                'quantity' => $itemData['quantity'],
-                'price' => $itemData['price'],
+        foreach ($saleItems as $item) {
+            $sale->saleItems()->create([
+                'product_id' => $item['id'],
+                'price' => $item['price'],
+                'quantity' => $item['quantity'],
             ]);
         }
 
-        // 5. Salvar as Parcelas, se a forma de pagamento for "Parcelado"
-        if ($request->payment_method === 'parcelado' && $request->has('installments')) {
-            foreach ($request->installments as $installmentData) {
-                Installment::create([
-                    'sale_id' => $sale->id,
-                    'amount' => $installmentData['amount'],
-                    'due_date' => $installmentData['due_date'],
-                    'status' => 'pending',
-                ]);
-            }
-        }
+        $request->session()->forget('sale_items');
 
-
-        DB::commit();
-
-
-        return redirect()->route('sales.index')
-                         ->with('status', 'Venda criada com sucesso!');
-
-    } catch (\Exception $e) {
-
-        DB::rollBack();
-
-
-
-        return redirect()->back()
-                         ->withInput()
-                         ->withErrors('Erro ao criar a venda. Tente novamente.');
-    }
-}
-    /**
-     * Display the specified resource.
-     */
-   public function show(Sale $sale)
-{
-
-    if ($sale->user_id !== Auth::id()) {
-        abort(403);
+        return redirect()->route('sales.index')->with('success', 'Venda realizada com sucesso!');
     }
 
-
-    $sale->load('client', 'user', 'items.product', 'installments');
-
-    return view('sales.show', compact('sale'));
-}
-
-public function edit(Sale $sale)
-{
-
-    if ($sale->user_id !== Auth::id()) {
-        abort(403);
-    }
-
-    $clients = Client::orderBy('name')->get();
-    $products = Product::orderBy('name')->get();
-
-    $sale->load('items.product', 'installments');
-
-    return view('sales.edit', compact('sale', 'clients', 'products'));
-}
-
-public function update(Request $request, Sale $sale)
-{
-
-    if ($sale->user_id !== Auth::id()) {
-        abort(403);
-    }
-
-    $request->validate([
-        'client_id' => 'nullable|exists:clients,id',
-        'payment_method' => 'required|string',
-        'total_amount' => 'required|numeric|min:0',
-        'items' => 'required|array',
-        'items.*.product_id' => 'required|exists:products,id',
-        'items.*.quantity' => 'required|integer|min:1',
-        'items.*.price' => 'required|numeric|min:0',
-    ]);
-
-    DB::beginTransaction();
-    try {
-
-        $sale->update([
-            'client_id' => $request->client_id,
-            'payment_method' => $request->payment_method,
-            'total_amount' => $request->total_amount,
+    public function addItem(Request $request)
+    {
+        $request->validate([
+            'product_id' => 'required|exists:products,id',
+            'quantity' => 'required|integer|min:1',
         ]);
 
-        $sale->items()->delete();
-        $sale->installments()->delete();
+        $product = Product::find($request->input('product_id'));
+        $quantity = $request->input('quantity');
 
+        $saleItem = [
+            'id' => $product->id,
+            'name' => $product->name,
+            'price' => $product->price,
+            'quantity' => $quantity,
+        ];
 
-        foreach ($request->items as $itemData) {
-            $sale->items()->create([
-                'product_id' => $itemData['product_id'],
-                'quantity' => $itemData['quantity'],
-                'price' => $itemData['price'],
-            ]);
+        $request->session()->push('sale_items', $saleItem);
+
+        return redirect()->route('sales.create')->with('success', 'Produto adicionado à venda!');
+    }
+
+    public function removeItem(Request $request, $index)
+    {
+        $saleItems = $request->session()->get('sale_items', []);
+        
+        if (isset($saleItems[$index])) {
+            unset($saleItems[$index]);
+            $request->session()->put('sale_items', $saleItems);
         }
 
-        if ($request->payment_method === 'parcelado' && $request->has('installments')) {
-            foreach ($request->installments as $installmentData) {
-                $sale->installments()->create([
-                    'amount' => $installmentData['amount'],
-                    'due_date' => $installmentData['due_date'],
-                    'status' => 'pending',
-                ]);
-            }
-        }
-
-        DB::commit();
-
-        return redirect()->route('sales.index')
-                         ->with('status', 'Venda atualizada com sucesso!');
-
-    } catch (\Exception $e) {
-        DB::rollBack();
-        return redirect()->back()->withInput()->withErrors('Erro ao atualizar a venda.');
+        return redirect()->route('sales.create')->with('success', 'Produto removido da venda!');
     }
-}
-
-public function destroy(Sale $sale)
-{
-
-    if ($sale->user_id !== Auth::id()) {
-        abort(403);
+    
+    public function show(Sale $sale)
+    {
+        $sale->load('client', 'user', 'saleItems.product');
+        return view('sales.show', compact('sale'));
     }
 
-    $sale->delete(); 
-
-    return redirect()->route('sales.index')
-                     ->with('status', 'Venda excluída com sucesso!');
-}
-public function generatePdf(Sale $sale)
-{
-    if ($sale->user_id !== Auth::id()) {
-        abort(403);
+    public function generatePdf(Sale $sale)
+    {
+        $sale->load('client', 'saleItems.product');
+        $pdf = Pdf::loadView('sales.pdf', compact('sale'));
+        return $pdf->download('venda-' . $sale->id . '.pdf');
     }
-
-    $sale->load('client', 'user', 'items.product', 'installments');
-
-    $pdf = Pdf::loadView('pdf.sale_summary', compact('sale'));
-
-    return $pdf->download('resumo_venda_' . $sale->id . '.pdf');
-}
 }

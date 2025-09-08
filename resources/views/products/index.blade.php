@@ -7,7 +7,7 @@
             <div class="card">
                 <div class="card-header d-flex justify-content-between align-items-center">
                     <h2>Gestão de Produtos</h2>
-                    <a href="{{ route('products.create') }}" class="btn btn-primary">Novo Produto</a>
+              <a href="{{ route('products.create') }}" class="btn btn-primary">Novo Produto</a>
                 </div>
                 <div class="card-body">
                     @if (session('status'))
